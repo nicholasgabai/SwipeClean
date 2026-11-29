@@ -1,0 +1,27 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000002; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en,Base); mainGroup = A00000000000000000000003; productRefGroup = A00000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000005);};
+  A00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000010,A00000000000000000000011); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+  A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006,A00000000000000000000004); sourceTree = "<group>";};
+  A00000000000000000000004 = {isa = PBXGroup; name = Products; children = (A00000000000000000000007); sourceTree = "<group>";};
+  A00000000000000000000005 = {isa = PBXNativeTarget; name = SwipeClean; productName = SwipeClean; productReference = A00000000000000000000007; productType = "com.apple.product-type.application"; buildPhases = (A00000000000000000000008); buildRules = (); dependencies = (); buildConfigurationList = A00000000000000000000009;};
+  A00000000000000000000006 = {isa = PBXGroup; path = SwipeClean; children = (A0000000000000000000000A,A0000000000000000000000B); sourceTree = "<group>";};
+  A00000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = SwipeClean.app; sourceTree = BUILT_PRODUCTS_DIR;};
+  A00000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000C,A0000000000000000000000D); runOnlyForDeploymentPostprocessing = 0;};
+  A00000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000012,A00000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+  A0000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderAccess.swift; sourceTree = "<group>";};
+  A0000000000000000000000B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwipeCleanApp.swift; sourceTree = "<group>";};
+  A0000000000000000000000C = {isa = PBXBuildFile; fileRef = A0000000000000000000000A;};
+  A0000000000000000000000D = {isa = PBXBuildFile; fileRef = A0000000000000000000000B;};
+  A00000000000000000000010 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;};};
+  A00000000000000000000011 = {isa = XCBuildConfiguration; name = Release; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;};};
+  A00000000000000000000012 = {isa = XCBuildConfiguration; name = Debug; baseConfigurationReference = A00000000000000000000014; buildSettings = {};};
+  A00000000000000000000013 = {isa = XCBuildConfiguration; name = Release; baseConfigurationReference = A00000000000000000000014; buildSettings = {};};
+  A00000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = SOURCE_ROOT;};
+ };
+ rootObject = A00000000000000000000001;
+}

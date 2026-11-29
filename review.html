@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SwipeClean</title>
+<style>
+:root{color-scheme:dark;--bg:#10151c;--panel:#19222c;--edge:#34424f;--muted:#aebdc7;--accent:#9fe7c2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#eff5f6;font:16px/1.45 'DM Sans',system-ui,sans-serif}
+main{max-width:820px;margin:auto;padding:clamp(16px,4vw,38px)}
+header,.toolbar,.line,.actions,.crumbs{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid var(--edge);padding-bottom:18px}
+h1,h2,h3,p{margin:0}h1{font-size:1.45rem;letter-spacing:-.04em}h2{font-size:clamp(1.65rem,5vw,2.3rem);letter-spacing:-.035em}
+h3{font-size:1.1rem}.line{justify-content:space-between;margin:16px 0 10px}
+.subtitle,.detail,small{color:var(--muted)}.subtitle{margin:5px 0 20px}
+button,select{font:inherit;color:inherit;background:#23303d;border:1px solid var(--edge);border-radius:9px;padding:9px 13px;min-height:44px;cursor:pointer}
+button:hover,select:hover{border-color:#8aa1b1}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+nav button,.crumbs button{background:transparent}.crumbs{margin:14px 0 8px;gap:5px}.crumbs button{border:0;color:var(--accent);padding:6px}
+.folder,.card,.history-row{background:var(--panel);border:1px solid var(--edge);border-radius:14px;margin-bottom:8px}
+.folder{display:flex;align-items:center;gap:8px;padding:8px 12px}.folder-open{display:flex;flex:1;min-width:0;align-items:center;gap:12px;background:transparent;border:0;text-align:left;padding:9px 4px}
+.folder-icon{color:#e5c28c;flex:none}.folder-open strong,.card,.history-row,.crumbs{overflow-wrap:anywhere}
+.keep{color:var(--accent)}.remove{color:#ffb6ad}.card,.history-row{padding:clamp(14px,3vw,24px)}.card h3{font-size:1.4rem}
+.detail{margin:8px 0}.actions{margin-top:15px}.actions button{flex:1}
+.preview{width:100%;max-height:52vh;object-fit:contain;display:block;background:#0a0f15;border-radius:8px;margin-top:14px}
+.location{color:var(--muted);font-size:.9rem;margin-bottom:12px}.preview-button{color:var(--accent)}
+.inspection{border-top:1px solid var(--edge);margin:12px 0;padding-top:6px}.inspection dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:.9rem}.inspection dt{color:var(--muted)}.inspection dd{margin:0}.inspection pre{white-space:pre-wrap;overflow:auto;max-height:40vh;padding:12px;background:var(--bg);border-radius:8px;user-select:text}.inspection audio{min-height:48px}
+#status{min-height:1.6em;color:var(--accent);margin:12px 0}[hidden]{display:none!important}
+@media(max-width:530px){header{align-items:flex-start}.toolbar{gap:5px}.actions{display:grid;grid-template-columns:1fr 1fr}.folder{padding:5px 8px}.folder .keep{font-size:.9rem}}
+dialog{background:var(--bg);color:inherit;border:1px solid var(--edge);border-radius:14px;max-width:min(560px,95vw);width:100%;max-height:85vh;padding:20px;overflow:auto;overflow-wrap:anywhere}
+dialog::backdrop{background:#050910bb}.picker-list{display:grid;gap:5px;margin:12px 0;max-height:32vh;overflow:auto}.picker-list button{text-align:left}.picker-path{background:var(--panel);padding:10px;border-radius:8px}button:disabled{opacity:.5;cursor:default}
+.usage{margin:12px 0;border-left:2px solid var(--edge);padding-left:12px}.usage p{margin:3px 0}.usage ul{margin:6px 0;padding-left:20px}
+.new-folder input{width:100%;min-height:44px;padding:8px 12px;margin:6px 0 10px;font:inherit;border:1px solid var(--edge);border-radius:8px;color:inherit;background:var(--panel)}
+.library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:10px}
+.photo-choice{display:grid;gap:4px;align-content:start;min-width:0}.photo-choice .photo-tile{width:100%}.photo-tile{text-align:left;min-width:0;overflow-wrap:anywhere}.photo-tile img{display:block;width:100%;aspect-ratio:1;object-fit:contain;margin-bottom:8px}
+.app-search{width:100%;font:inherit;padding:10px;margin:10px 0}
+</style>
+<main>
+<header><h1>SwipeClean</h1><nav aria-label="Views" class="toolbar"><button onclick="homeFiles()">Files</button><button onclick="showDrives()">External drives</button><button onclick="showApps()">Applications</button><button onclick="showPhotos()">Apple Photos</button><!--other-tools--><button onclick="historyView()">Review history</button></nav></header>
+<div id="crumbs" class="crumbs" aria-label="Folder path"></div>
+<h2 id="title">Your folders</h2><p id="intro" class="subtitle"></p>
+<div id="folders"></div>
+<div id="queueControls" class="line" hidden><h3 id="counter"></h3><select id="sort" aria-label="File order"><option value="name">Name A–Z</option><option value="large">Largest first</option><option value="old">Oldest first</option><option value="new">Newest first</option></select></div>
+<div id="card"></div><div id="extra"></div>
+<p id="status" role="status"></p>
+</main>
+<script>
+const key = new URLSearchParams(location.search).get('key');
+const el = id => document.getElementById(id);
+let driveScope='', focusFile=null;
+function homeFiles() { if (!saving) { driveScope=''; browse([]); } }
+let view = 'files', trail = [], queue = [], current = null, revision = 0, saving = false;
+function node(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+function button(label, fn, cls) {
+  const b = node('button', label, cls);
+  b.onclick = fn;
+  return b;
+}
+async function api(path, data) {
+  const options = {headers:{'X-Key':key}};
+  if (driveScope) options.headers['X-Drive']=driveScope;
+  if (data !== undefined) {
+    options.method = 'POST';
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(data);
+  }
+  const r = await fetch('/api/' + path, options);
+  const value = await r.json();
+  if (!r.ok) throw Error(value.error || 'Request failed.');
+  return value;
+}
+function reset(next, title) {
+  if (next!=='files' && next!=='history') driveScope='';
+  ++revision;
+  view = next; current = null; queue = [];
+  document.querySelector('#card video, #card audio')?.pause();
+  for (const id of ['folders','card','extra','crumbs','intro','status']) el(id).replaceChildren();
+  el('queueControls').hidden = true;
+  el('title').textContent = title;
+  return revision;
+}
+function status(message) { el('status').textContent = message; }
+function crumbs() {
+  const box = el('crumbs');
+  if (trail.length) box.append(button('All folders', () => browse([])));
+  trail.slice(0,-1).forEach((folder,i) => box.append(' / ',button(folder.title, () => browse(trail.slice(0,i+1)))));
+}
+function folderRow(folder) {
+  const row = node('div', undefined, 'folder');
+  const open = button('', () => browse([...trail, folder]), 'folder-open');
+  const icon = node('span','▸','folder-icon');
+  icon.setAttribute('aria-hidden','true');
+  open.append(icon, node('strong',folder.title));
+  open.setAttribute('aria-label', 'Open ' + folder.title);
+  row.append(open, button('Keep folder', () => keepFolder(folder), 'keep'));
+  return row;
+}
+async function browse(path, notice='') {
+  if (saving) return;
+  trail = path;
+  const folder = path[path.length-1];
+  const id = reset('files', folder ? folder.title : driveScope?'Drive folders':'Your folders');
+  crumbs();
+  if (driveScope) el('crumbs').prepend(button('External drives',()=>showDrives()));
+  el('extra').append(button('Refresh folders', () => browse(trail)));
+  try {
+    const listing = await api('folder' + (folder ? '?parent='+encodeURIComponent(folder.id) : ''));
+    const rows = listing.rows;
+    if (id !== revision) return;
+    const dirs = rows.filter(x=>x.kind==='folder');
+    if (folder) dirs.sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}));
+    const list = el('folders');
+    el('intro').textContent = !rows.length
+      ? (folder ? 'No eligible items left to review here.' : 'No folders left to review. You can undo kept folders in review history.')
+      : folder ? 'Review folders and files at this level.' : 'Open a folder to explore it. Keep folder skips everything inside, including files added later.';
+    if (folder && !listing.root) el('extra').append(' ',button('Rename folder',()=>renameCurrent(folder)));
+    if (folder && rows.length) el('extra').append(' ',button('Keep this folder', () => keepFolder(folder),'keep'));
+    if (folder && !listing.total) {
+      el('intro').textContent='This folder is empty.';
+      if (listing.usage?.locked) {
+        el('intro').textContent+=' Locked. '+listing.usage.reason;
+      } else if (!listing.root) {
+        el('extra').append(' ',button('Remove empty folder',()=>removeEmpty(folder),'remove'));
+      }
+    } else if (folder) {
+      if (!rows.length) el('intro').textContent='This folder contains items, but none are in the review queue.';
+      const excluded=listing.total-rows.length-listing.hidden.length;
+      if (excluded) el('extra').append(node('p',excluded+' reviewed or excluded '+(excluded===1?'item':'items')+'.','detail'));
+      if (listing.hidden.length) {
+        const details=node('details'), names=node('ul');
+        details.append(node('summary','Show hidden items ('+listing.hidden.length+')'));
+        for (const entry of listing.hidden) names.append(node('li',entry.name+' · '+entry.kind));
+        details.append(names); el('extra').append(details);
+      }
+    }
+    const fragment = document.createDocumentFragment();
+    dirs.forEach(dir => fragment.append(folderRow(dir)));
+    list.append(fragment);
+    queue = rows.filter(x=>x.kind==='file');
+    renderQueue();
+    status(notice);
+  } catch (e) { if (id === revision) status(e.message); }
+}
+async function showDrives(path=[], offset=0) {
+  if (saving) return;
+  const selected=path[path.length-1];
+  const id=reset('external',selected?.title || 'External drives');
+  const crumbs=el('crumbs');
+  if (selected) crumbs.append(button('External drives',()=>showDrives()));
+  path.slice(0,-1).forEach((folder,i)=>crumbs.append(' / ',button(folder.title,()=>showDrives(path.slice(0,i+1),path[i+1].parentOffset))));
+  if (path[0]?.editable) {
+    el('extra').append(button(selected.kind==='file'?'Edit file':'Review and edit folder',async()=>{
+      try {
+        const editor=await api('edit-drive',{id:selected.id,stamp:selected.stamp});
+        if(id!==revision) return;
+        driveScope=editor.scope; focusFile=editor.focus;
+        await browse(editor.trail);
+      } catch(e) { if(id===revision) status(e.message); }
+    }), ' ', button('Drive review history',()=>{
+      driveScope=path[0].id.split(':')[1]; historyView();
+    }),' ');
+  }
+  if (selected?.kind==='file') {
+    const card=node('article',undefined,'card');
+    card.append(node('p',fileType(selected)+' · '+formatSize(selected.size),'detail'));
+    el('card').append(card);
+    filePreview(selected,card,true);
+    return;
+  }
+  el('extra').append(button(selected?'Refresh folder':'Refresh drives',()=>showDrives(path,offset)));
+  status('Loading…');
+  try {
+    const params=new URLSearchParams({parent:selected?.id || '',offset});
+    const data=await api('external?'+params);
+    if (revision!==id) return;
+    el('intro').textContent=selected?(path[0]?.editable?'Open a file to preview it, or review this folder to rename, organize and remove items.':'This drive is available for browsing only.'):'Choose a connected drive to browse.';
+    const list=el('folders');
+    for (const item of data.rows) {
+      const row=node('div',undefined,'folder');
+      if (item.kind==='library') {
+        row.append(node('strong',item.title),node('small','Managed photo library. Open it in Photos on your Mac.'));
+      } else {
+        const open=button('',()=>showDrives([...path,{...item,parentOffset:offset}]),'folder-open');
+        if (item.kind==='folder') open.append(node('span','▸','folder-icon'));
+        open.append(node('strong',item.title));
+        row.append(open);
+        if (item.kind==='file') row.append(node('small',formatSize(item.size)));
+      }
+      list.append(row);
+    }
+    if (offset) el('extra').append(' ',button('Previous page',()=>showDrives(path,data.previous)));
+    if (data.next!=null) el('extra').append(' ',button('Next page',()=>showDrives(path,data.next)));
+    status(data.rows.length?'':selected?'No browsable items on this page.':'No external drives found. Connect a drive to your Mac and select Refresh drives.');
+  } catch(e) { if (revision===id) status(e.message); }
+}
+async function removeEmpty(folder) {
+  if (saving || !confirm('Remove this empty folder? You can restore it from Review history.\n\n'+folder.detail)) return;
+  saving=true;
+  let notice, next=trail;
+  try {
+    await api('decide',{id:folder.id, stamp:folder.stamp, action:'remove'});
+    next=trail.slice(0,-1); notice='Removed empty folder '+folder.title+'.';
+  } catch(error) { notice=error.message; }
+  finally {saving=false;}
+  await browse(next,notice);
+}
+async function keepFolder(folder) {
+  if (saving || !confirm('Mark “'+folder.title+'” safe and skip everything inside it on future reviews? You can undo this in Review history.')) return;
+  saving = true;
+  try {
+    await api('decide',{id:folder.id, stamp:folder.stamp, action:'keep'});
+  } catch(e) { status(e.message); return; }
+  finally { saving=false; }
+  await browse(trail[trail.length-1]?.id === folder.id ? trail.slice(0,-1) : trail, 'Marked safe: '+folder.title);
+}
+function formatSize(bytes) {
+  const units=['B','KB','MB','GB','TB'];
+  const n = bytes ? Math.min(Math.floor(Math.log(bytes)/Math.log(1024)),4) : 0;
+  return (bytes / (1024 ** n)).toLocaleString(undefined,{maximumFractionDigits:n?1:0})+' '+units[n];
+}
+function fileType(item) {
+  const ext = item.extension.slice(1);
+  if (item.media) return ext.toUpperCase()+' '+item.media.split('/')[0];
+  const formats = {pdf:'PDF document',txt:'Text document',md:'Markdown document',docx:'Word document',
+    xlsx:'Excel workbook',pptx:'PowerPoint presentation',zip:'ZIP archive',csv:'CSV table',json:'JSON file'};
+  return formats[ext] || (ext ? ext.toUpperCase()+' file' : 'File without an extension');
+}
+function mediaPreview(item, panel) {
+  const kind = item.media.split('/')[0];
+  const player = node(kind === 'image' ? 'img' : kind, undefined, 'preview');
+  const facts = node('p', '', 'detail');
+  function updateFacts() {
+    const parts = [];
+    const width = player.naturalWidth || player.videoWidth;
+    const height = player.naturalHeight || player.videoHeight;
+    if (width && height) parts.push(width+' × '+height+' pixels');
+    if (Number.isFinite(player.duration)) {
+      const seconds = Math.floor(player.duration);
+      parts.push(Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+' duration');
+    }
+    facts.textContent = parts.join(' · ');
+  }
+  if (kind === 'image') {
+    player.alt = 'Preview of '+item.title;
+    player.onload = updateFacts;
+  } else {
+    player.controls = true;
+    player.playsInline = true;
+    player.preload = 'metadata';
+    player.onloadedmetadata = updateFacts;
+    player.ondurationchange = updateFacts;
+  }
+  if (kind === 'video') {
+    const convert = button('Use compatible playback', async () => {
+      convert.disabled = true;
+      facts.textContent = 'Preparing a compatible video on the Mac…';
+      try {
+        const data = await api('compatible',{id:item.id,stamp:item.stamp});
+        if (!player.isConnected) return;
+        player.src = data.preview;
+        player.load();
+        facts.textContent = 'Compatible video ready. Press Play.';
+      } catch (error) { facts.textContent = error.message; }
+      finally { convert.disabled = false; }
+    });
+    panel.append(convert);
+    player.onerror = () => {
+      if (!convert.disabled) facts.textContent = 'Playback failed. Select Use compatible playback to convert this video on the Mac.';
+    };
+  } else player.onerror = () => player.replaceWith(node('p','This browser could not display the file. Refresh the folder if it has changed.','detail'));
+  player.src = item.preview;
+  panel.append(player, facts);
+}
+function filePreview(item, card, openImmediately=false) {
+  const panel = node('section');
+  panel.className = 'inspection';
+  panel.id = 'file-preview';
+  panel.hidden = true;
+  const toggle = button('Preview', async () => {
+    if (!panel.hidden) {
+      panel.querySelector('video,audio')?.pause();
+      panel.replaceChildren();
+      panel.hidden = true;
+      toggle.textContent = 'Preview';
+      toggle.setAttribute('aria-expanded','false');
+      return;
+    }
+    panel.hidden = false;
+    toggle.textContent = 'Close preview';
+    toggle.setAttribute('aria-expanded','true');
+    const details = node('dl');
+    function fact(label,value) { details.append(node('dt',label),node('dd',value)); }
+    fact('Location',item.detail);
+    fact('Size',item.size.toLocaleString()+' bytes');
+    if (item.created != null) fact('Created',new Date(item.created*1000).toLocaleString());
+    fact('Modified',new Date(item.mtime*1000).toLocaleString());
+    const content = node('div');
+    content.append(node('p','Loading preview…','detail'));
+    panel.append(details,content);
+    try {
+      const info = await api('inspect',{id:item.id,stamp:item.stamp});
+      if (!content.isConnected) return;
+      content.replaceChildren();
+      if (info.detected) fact('Detected format',info.detected);
+      if (info.mime) fact('Content type',info.mime);
+      if (info.media) mediaPreview({...item,media:info.media,preview:info.preview},content);
+      else if (info.image) {
+        const image = node('img',undefined,'preview');
+        image.alt = (info.imageLabel || 'First page')+' of '+item.title;
+        image.src = info.image;
+        content.append(node('small',info.imageLabel || 'First page'),image);
+      } else if (info.text !== undefined) {
+        content.append(node('small',info.truncated?'Text excerpt · beginning of file':'Text preview'),node('pre',info.text));
+      } else content.append(node('p',info.message,'detail'));
+    } catch(e) { if (content.isConnected) content.replaceChildren(node('p',e.message,'detail')); }
+  },'preview-button');
+  toggle.setAttribute('aria-expanded','false');
+  toggle.setAttribute('aria-controls',panel.id);
+  card.append(toggle,panel);
+  if (openImmediately) toggle.click();
+}
+function usageInfo(item, card) {
+  const section=node('section',undefined,'usage');
+  item.moveAllowed=false;
+  section.append(node('small','Checking app use and nearby references…'));
+  card.append(section);
+  api('usage',{id:item.id,stamp:item.stamp}).then(result=>{
+    if (!section.isConnected) return;
+    item.moveAllowed=!result.locked;
+    for(const b of card.querySelectorAll('.actions .remove,.actions .organize,.actions .rename')) b.disabled=result.locked;
+    section.replaceChildren(node('strong',result.suggestion),node('p',result.reason,'detail'));
+    if (result.matches.length) {
+      const list=node('ul');
+      for (const ref of result.matches) list.append(node('li',ref.path+(ref.link?' · linked item':' · line '+ref.line)));
+      section.append(list);
+    }
+    section.append(node('small','Checked '+result.checked+' nearby text files in '+result.folders.join(' and ')+'.'+
+      (result.limited?' Search was partial.':'')));
+  }).catch(error=>{if(section.isConnected) section.textContent='Usage check unavailable. '+error.message;});
+}
+
+function chooseDestination(item) {
+  const dialog=node('dialog');
+  dialog.setAttribute('aria-labelledby','picker-title');
+  const heading=node('h3','Choose a destination');
+  heading.id='picker-title';
+  const trail=[], location=node('p',undefined,'detail'), list=node('div',undefined,'picker-list');
+  const target=node('p',undefined,'picker-path'), message=node('p',undefined,'detail');
+  message.setAttribute('role','status');
+  let result=null, selected=null, requestNumber=0, parentIdentity=null, creating=false;
+  const back=button('Up one level',()=>{trail.pop(); load();});
+  const move=button('Move here',()=>{
+    if (!selected) return;
+    result=selected;
+    dialog.close();
+  },'keep');
+  const cancel=button('Cancel',()=>dialog.close());
+  const controls=node('div',undefined,'toolbar');
+  controls.append(cancel,move);
+  const form=node('form',undefined,'new-folder');
+  const name=node('input');
+  name.id='new-folder-name'; name.required=true;
+  const label=node('label','Folder name'); label.htmlFor=name.id;
+  const create=node('button','Create folder','keep'); create.type='submit';
+  const dismiss=button('Back to folders',()=>{setEditing(false); newFolder.focus();});
+  dismiss.type='button';
+  const newFolder=button('New folder',()=>{setEditing(true); name.focus();});
+  const navigation=node('div',undefined,'toolbar'); navigation.append(back,newFolder);
+  form.append(label,name,create,' ',dismiss);
+  form.hidden=true;
+  function setEditing(editing) {
+    form.hidden=!editing; navigation.hidden=editing; list.hidden=editing; controls.hidden=editing;
+    target.hidden=editing || !parentIdentity;
+    if (editing) {name.value=''; message.textContent='';}
+    else message.textContent=folderMessage;
+  }
+  let folderMessage='';
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if (creating || !parentIdentity) return;
+    creating=true; name.disabled=create.disabled=dismiss.disabled=true;
+    try {
+      const child=await api('create-folder',{id:item.id,stamp:item.stamp,folder:trail[trail.length-1].path,
+        folder_identity:parentIdentity,name:name.value});
+      trail.push(child); setEditing(false); await load(); move.focus();
+    } catch(error) {message.textContent=error.message;}
+    finally {creating=false; name.disabled=create.disabled=dismiss.disabled=false;}
+  };
+  dialog.addEventListener('cancel',e=>{
+    if (creating || !form.hidden) {
+      e.preventDefault();
+      if (!creating) {setEditing(false); newFolder.focus();}
+    }
+  });
+  dialog.append(heading,node('p','From '+item.detail,'detail'),location,navigation,form,list,target,message,controls);
+  document.body.append(dialog);
+  async function load() {
+    const version=++requestNumber;
+    selected=null; parentIdentity=null; move.disabled=true; newFolder.hidden=true; back.disabled=!trail.length;
+    const folder=trail[trail.length-1]?.path;
+    location.textContent=folder || 'Choose a starting folder on your Mac';
+    list.replaceChildren(); target.hidden=true; message.textContent='Loading folders…';
+    try {
+      const data=await api('destinations',{id:item.id,stamp:item.stamp,folder});
+      if (version!==requestNumber || !dialog.open) return;
+      parentIdentity=data.identity; newFolder.hidden=!parentIdentity;
+      for(const child of data.children) list.append(button(child.name,()=>{trail.push(child);load();}));
+      if (data.destination) {
+        target.hidden=false; target.textContent='Move to '+data.destination;
+        if (!data.problem) {
+          selected={destination:folder,folder_identity:data.identity,path:data.destination};
+          move.disabled=false;
+        }
+      }
+      folderMessage=data.problem || (data.children.length?'':'No eligible subfolders here.');
+      message.textContent=folderMessage;
+    } catch(error) {if(version===requestNumber) message.textContent=error.message;}
+  }
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>{dialog.remove();resolve(result);},{once:true});
+    dialog.showModal();
+    load();
+  });
+}
+function renderQueue() {
+  const order=el('sort').value;
+  queue.sort((a,b)=>(a.deferred||0)-(b.deferred||0) || (order==='large'?b.size-a.size:order==='old'?a.mtime-b.mtime:order==='new'?b.mtime-a.mtime:a.title.localeCompare(b.title,undefined,{numeric:true})));
+  document.querySelector('#card video, #card audio')?.pause();
+  const area=el('card');
+  area.replaceChildren(); current=queue[0];
+  el('queueControls').hidden=!current;
+  if (!current) {
+    if (view==='chats') area.append(node('p','No conversations left to review.'));
+    return;
+  }
+  if (focusFile) { current=queue.find(x=>x.id===focusFile) || current; focusFile=null; }
+  const x=current;
+  el('counter').textContent=queue.length+' '+(view==='files'?'file':'conversation')+(queue.length===1?'':'s')+' to review';
+  const card=node('article',undefined,'card');
+  card.append(node('h3',x.title));
+  if (x.kind==='file') {
+    card.append(node('p',fileType(x)+' · '+formatSize(x.size)+' · Modified '+new Date(x.mtime*1000).toLocaleDateString(),'detail'));
+    card.append(node('p','In '+x.detail.slice(0,x.detail.lastIndexOf('/')),'location'));
+    filePreview(x,card);
+    usageInfo(x,card);
+  } else card.append(node('p',x.detail,'detail'));
+  const actions=node('div',undefined,'actions');
+  for (const [action,label] of [['remove','← Remove'],['organize','↑ Organize'],['keep','Keep →'],['later','↓ Later']])
+  {
+    const b=button(label,()=>decide(action),action);
+    b.disabled=x.kind==='file' && (action==='organize' || action==='remove') && !x.moveAllowed;
+    actions.append(b);
+  }
+  if(x.kind==='file') {
+    const rename=button('Rename',()=>renameCurrent(x),'rename');
+    rename.disabled=!x.moveAllowed;
+    actions.append(rename);
+  }
+  card.append(actions); area.append(card);
+}
+async function renameCurrent(item) {
+  if(saving || (item.kind==='file' && !item.moveAllowed)) return;
+  const name=prompt('New name for '+item.detail, item.title);
+  if(!name || name===item.title) return;
+  saving=true;
+  status('Checking dependencies before renaming…');
+  let path;
+  try { path=await api('rename',{id:item.id,stamp:item.stamp,name}); }
+  catch(e) { status(e.message); return; }
+  finally { saving=false; }
+  await browse(item.kind==='folder'?trail.slice(0,-1):trail, 'Renamed to '+path);
+}
+async function decide(action) {
+  if (!current || saving) return;
+  const x=current;
+  if (x.kind==='file' && ['organize','remove'].includes(action) && !x.moveAllowed) return;
+  saving=true;
+  try {
+    let category='', chosen=null;
+    if (action==='organize') {
+      if (x.kind==='file') {
+        chosen=await chooseDestination(x);
+        if (!chosen) return;
+      } else {
+        category=prompt('Conversation category','Projects');
+        if (!category) return;
+      }
+    }
+    if (x.kind==='file' && action==='remove' && !confirm('Move this file to reversible quarantine?\n\n'+x.detail+'\n'+formatSize(x.size))) return;
+    const saved=await api('decide',{id:x.id,stamp:x.stamp,action,category,destination:chosen?.destination,folder_identity:chosen?.folder_identity});
+    if (action==='later') {
+      x.deferred=saved.deferred;
+      renderQueue();
+      status(queue.length===1?'This is the last item in this queue.':'Moved '+x.title+' to the end of the queue.');
+    } else {
+      queue=queue.filter(row=>row.id!==x.id);
+      const notice=chosen ? 'Moved to '+chosen.path : 'Saved '+action+' for '+x.title+'.';
+      if (view==='files' && !queue.length) {
+        saving=false;
+        await browse(trail,notice);
+      } else {renderQueue(); status(notice);}
+    }
+  } catch(e) {
+    if (x.kind==='file' && (action==='remove' || action==='organize')) renderQueue();
+    status(e.message);
+  } finally { saving=false; }
+}
+el('sort').onchange=renderQueue;
+async function showApps() {
+  if(saving) return;
+  const id=reset('applications','Applications');
+  el('intro').textContent='Installed applications on this Mac.';
+  try {
+    const apps=await api('applications');
+    if(id!==revision) return;
+    const search=node('input',undefined,'app-search');
+    search.type='search'; search.placeholder='Search applications'; search.setAttribute('aria-label',search.placeholder);
+    el('folders').append(search);
+    function draw() {
+      const list=el('card'); list.replaceChildren();
+      const term=search.value.trim().toLocaleLowerCase();
+      for(const app of apps.filter(a=>a.name.toLocaleLowerCase().includes(term))) {
+        const row=node('article',undefined,'history-row');
+        row.append(node('strong',app.name),node('p',(app.version?'Version '+app.version+' · ':'')+app.path,'detail'));
+        list.append(row);
+      }
+      if(!list.childElementCount) list.append(node('p','No matching applications.'));
+    }
+    search.oninput=draw; draw();
+  } catch(e){if(id===revision) status(e.message);}
+}
+
+async function showPhotos(offset=0,connect=false) {
+  if(saving) return;
+  const id=reset('photos','Apple Photos');
+  el('intro').textContent='Loading your Mac’s System Photo Library…';
+  try {
+    let data=await api('photos',{action:connect?'connect':'list',offset});
+    if(id!==revision) return;
+    if(connect && data.state==='ready') return showPhotos(offset);
+    if(data.state!=='ready') {
+      el('intro').textContent=data.state==='permission'?'Allow Photos access on your Mac to browse the library here.':
+        data.state==='pending'?'Check the Photos permission prompt on your Mac.':
+        'Photos access is unavailable. On the Mac, check System Settings → Privacy & Security → Photos, then try again.';
+      el('extra').append(button(data.state==='permission'?'Connect Apple Photos':'Try again',()=>showPhotos(0,data.state==='permission')));
+      return;
+    }
+    el('intro').textContent=data.total ? (data.offset+1)+'–'+(data.offset+data.rows.length)+' of '+data.total+' photos · Newest first' : 'No photos available in this library.';
+    const review=button('Review marked ('+data.markedCount+')',()=>reviewMarked(offset));
+    el('crumbs').append(review);
+    const grid=node('div',undefined,'library-grid'); el('card').append(grid);
+    for(const photo of data.rows) {
+      const box=node('div',undefined,'photo-choice');
+      const tile=button('',()=>showPhoto(photo,offset,data),'photo-tile');
+      photoTile(tile,photo);
+      const mark=button(markLabel(photo),async()=>{
+        if(saving) return;
+        saving=true;
+        try {
+          const count=await setPhotoMark(photo,!photo.marked);
+          data.markedCount=count;
+          review.textContent='Review marked ('+count+')'; mark.textContent=markLabel(photo);
+        } catch(e){status(e.message);} finally{saving=false;}
+      });
+      mark.disabled=!photo.canDelete && !photo.marked;
+      box.append(tile,mark);grid.append(box);
+    }
+    if(offset>0) el('extra').append(button('Previous',()=>showPhotos(Math.max(0,offset-12))));
+    if(data.offset+data.rows.length<data.total) el('extra').append(button('Next',()=>showPhotos(offset+12)));
+  } catch(e){if(id===revision){el('intro').textContent='';status(e.message);}}
+}
+
+function photoTile(tile,photo) {
+  if(photo.thumbnail){const img=node('img');img.alt='';img.src=photo.thumbnail;tile.append(img);}
+  tile.append(node('strong',photo.name));
+}
+function markLabel(photo) {
+  return photo.marked?'Unmark':photo.canDelete?'Mark for deletion':'Deletion unavailable';
+}
+async function setPhotoMark(photo,marked) {
+  const result=await api('photos',{action:marked?'mark':'unmark',id:photo.id,markKey:photo.markKey});
+  photo.marked=result.marked;
+  return result.markedCount;
+}
+
+async function showPhoto(photo,offset,page) {
+  if(saving) return;
+  const id=reset('photo',photo.name);
+  const review=button('Review marked ('+page.markedCount+')',()=>reviewMarked(offset));
+  el('crumbs').append(button('Back to Apple Photos',()=>showPhotos(offset)),review);
+  el('intro').textContent=photo.width+' × '+photo.height+' pixels'+(photo.date?' · '+new Date(photo.date*1000).toLocaleDateString():'');
+  function advance() {
+    const next=page.rows[page.rows.indexOf(photo)+1];
+    if(next) return showPhoto(next,offset,page);
+    return showPhotos(offset+page.rows.length<page.total?offset+page.rows.length:offset);
+  }
+  async function markAndAdvance(marked) {
+    if(saving || (marked && !photo.canDelete)) return;
+    saving=true;
+    try { page.markedCount=await setPhotoMark(photo,marked); }
+    catch(e){status(e.message);return;} finally{saving=false;}
+    advance();
+  }
+  const mark=button(markLabel(photo),()=>markAndAdvance(!photo.marked));
+  mark.disabled=!photo.canDelete && !photo.marked;
+  el('extra').append(mark,' ',button('Next photo',advance));
+  status('Loading photo…');
+  try {
+    const data=await api('photos',{action:'image',id:photo.id});
+    if(id!==revision) return;
+    if(!data.image) {status(data.message || 'Photos access changed. Reopen Apple Photos.');return;}
+    const img=node('img',undefined,'preview');img.src=data.image;img.alt=photo.name;el('card').append(img);
+    status('Swipe left to mark for deletion or right to skip.');
+    let start=null;
+    img.addEventListener('touchstart',e=>{start=e.touches.length===1?[e.touches[0].clientX,e.touches[0].clientY]:null;},{passive:true});
+    img.addEventListener('touchcancel',()=>{start=null;});
+    img.addEventListener('touchend',e=>{
+      if(!start || saving)return;
+      const dx=e.changedTouches[0].clientX-start[0],dy=e.changedTouches[0].clientY-start[1]; start=null;
+      if(Math.abs(dx)>70 && Math.abs(dx)>1.5*Math.abs(dy)){
+        if(dx<0) markAndAdvance(true); else advance();
+      }
+    });
+  } catch(e){if(id===revision) status(e.message);}
+}
+
+async function reviewMarked(offset=0,notice='') {
+  if(saving) return;
+  const id=reset('photo-review','Marked for deletion');
+  el('crumbs').append(button('Back to Apple Photos',()=>showPhotos(offset)));
+  status('Checking marked photos…');
+  try {
+    const data=await api('photos',{action:'review'});
+    if(id!==revision) return;
+    if(data.state!=='ready'){status(data.message || 'Check Photos access on the Mac, then reopen the review.');return;}
+    const count=data.rows.length;
+    if(!count){el('intro').textContent='No photos marked for deletion.';status(notice);return;}
+    el('intro').textContent=(count===data.markedCount?count+' marked':count+' of '+data.markedCount+' marked')+
+      ' · Deletion syncs to other devices using iCloud Photos. Recover eligible items in Photos → Recently Deleted.';
+    const grid=node('div',undefined,'library-grid');el('card').append(grid);
+    for(const photo of data.rows) {
+      const box=node('article',undefined,'photo-choice');
+      const tile=node('div',undefined,'photo-tile');photoTile(tile,photo);
+      if(!photo.thumbnail) tile.append(node('small',' · Thumbnail unavailable'));
+      if(!photo.canDelete) tile.append(node('p','Unavailable for deletion. Unmark to continue.'));
+      const unmark=button('Unmark',async()=>{
+        if(saving)return;
+        saving=true;
+        try{await setPhotoMark(photo,false);}catch(e){status(e.message);return;}finally{saving=false;}
+        await reviewMarked(offset);
+      });
+      box.append(tile,unmark);grid.append(box);
+    }
+    const label='Delete '+count+(count===1?' photo':' photos')+' from Apple Photos';
+    const remove=button(label,async()=>{
+      if(saving || !data.confirmation || !confirm(label+'? This applies to the photos shown here and syncs across devices with iCloud Photos.'))return;
+      saving=true; remove.disabled=true;
+      status('Waiting for Apple Photos. Check your Mac for a confirmation prompt.');
+      let result;
+      try {
+        result=await api('photos',{action:'delete',confirmation:data.confirmation});
+      }catch(e){
+        status(e.message+' Reopen the review to check the selection.');
+        el('extra').append(button('Review again',()=>reviewMarked(offset)));
+        return;
+      }finally{saving=false;}
+      await reviewMarked(offset,'Apple Photos confirmed deletion of '+result.deletedCount+(result.deletedCount===1?' photo.':' photos.'));
+    },'remove');
+    remove.disabled=!data.confirmation;
+    el('extra').append(remove);
+    status(notice);
+  }catch(e){if(id===revision)status(e.message);}
+}
+async function showChats() {
+  if(saving) return;
+  const id=reset('chats','AI chats');
+  try { const rows=await api('items?kind=chat'); if (id===revision) { queue=rows; renderQueue(); } }
+  catch(e) { if (id===revision) status(e.message); }
+}
+async function processes() {
+  if(saving) return;
+  const id=reset('processes','Processes');
+  try { const text=await api('processes'); if(id===revision) { const pre=node('pre',text); pre.style.overflow='auto'; el('card').append(pre); } }
+  catch(e) { if(id===revision) status(e.message); }
+}
+async function historyView() {
+  if(saving) return;
+  const id=reset('history',driveScope?'Drive review history':'Review history');
+  try {
+    const rows=await api('history');
+    if(id!==revision) return;
+    if(!rows.length) el('intro').textContent='No saved decisions yet.';
+    for(const row of rows.slice().reverse()) {
+      const folder=row.id.startsWith('folder:');
+      const box=node('div',undefined,'history-row');
+      box.append(node('strong',row.action==='rename'?'Renamed':row.empty_folder?'Removed empty folder':folder?'Folder marked safe':row.action),node('p',row.original || row.id.slice(row.id.indexOf(':')+1),'detail'));
+      if(row.dest) box.append(node('p',(row.action==='rename'?'Renamed to ':'Moved to ')+row.dest,'detail'));
+      box.append(button(row.action==='rename'?'Undo rename':row.empty_folder?'Restore folder':folder?'Review folder again':row.dest?'Restore file':'Undo decision',async()=>{
+        if(saving) return;
+        saving=true;
+        try {await api('undo',{id:row.id});}
+        catch(e){status(e.message);return;} finally{saving=false;}
+        await historyView();
+      }));
+      el('card').append(box);
+    }
+    el('extra').append(button('Download review JSON',()=>{
+      const link=node('a'); link.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));
+      link.download='swipeclean-review.json'; link.click(); setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    }));
+  } catch(e){ if(id===revision) status(e.message); }
+}
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||!current||e.target.closest('button,select,input,video,audio,.inspection')) return;
+  const action={ArrowLeft:'remove',ArrowRight:'keep',ArrowUp:'organize',ArrowDown:'later'}[e.key];
+  if(action){e.preventDefault();decide(action);}
+});
+let touch;
+el('card').addEventListener('touchstart',e=>{
+  touch=current && !e.target.closest('button,video,audio,.inspection') && e.touches.length===1 ? [e.touches[0].clientX,e.touches[0].clientY,current.id] : null;
+},{passive:true});
+el('card').addEventListener('touchcancel',()=>{touch=null;});
+el('card').addEventListener('touchend',e=>{
+  if(!touch)return;
+  const [x,y,id]=touch; touch=null;
+  const dx=e.changedTouches[0].clientX-x,dy=e.changedTouches[0].clientY-y;
+  if(id===current?.id && Math.abs(dx)>70 && Math.abs(dx)>1.5*Math.abs(dy)) decide(dx>0?'keep':'remove');
+});
+browse([]);
+</script>
+</html>

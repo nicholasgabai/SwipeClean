@@ -1,0 +1,16 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.swipeclean/
+.swipeclean-quarantine/
+.env
+.env.*
+xcuserdata/
+DerivedData/
+build/
+*.xcuserstate
+*.mobileprovision
+*.p12
+*.xcarchive
+*.ipa
+*.xcresult

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.swipeclean.photos</string>
+<key>CFBundleName</key><string>SwipeClean Photos</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Browse your Mac’s photos and delete the photos you explicitly confirm in SwipeClean.</string>
+</dict></plist>
