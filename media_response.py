@@ -1,5 +1,6 @@
 """Serve a browser media element, including single byte ranges for video seeking."""
 import re
+from urllib.parse import quote
 
 
 def bounds(header, size):
@@ -17,7 +18,7 @@ def bounds(header, size):
     return start, end
 
 
-def send_media(handler, stream, mime, size):
+def send_media(handler, stream, mime, size, filename=None):
     with stream:
         start, end = 0, size - 1
         requested = handler.headers.get('Range')
@@ -32,6 +33,8 @@ def send_media(handler, stream, mime, size):
                 return
         handler.send_response(206 if requested is not None else 200)
         handler.send_header('Content-Type', mime)
+        if filename is not None:
+            handler.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + quote(filename, safe=''))
         handler.send_header('Accept-Ranges', 'bytes')
         handler.send_header('Cache-Control', 'no-store')
         handler.send_header('X-Content-Type-Options', 'nosniff')

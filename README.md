@@ -1,14 +1,14 @@
 # SwipeClean
 
-SwipeClean helps you review personal files one folder at a time. The Mac app runs a local web interface. The native iPhone app works with folders you select in Files. Both are free to use under the [MIT License](LICENSE).
+SwipeClean lets you review files one folder at a time. **Where the app runs determines whose storage you see.** Both versions are free under the [MIT License](LICENSE).
 
-| What you want to review | Where to start |
-| --- | --- |
-| Files on a Mac | Open **Files** in the Mac web app. |
-| A drive attached to the Mac | Open **External drives**, choose the drive, then **Review and edit folder** or **Edit file**. |
-| The Mac from a phone | Start the Wi-Fi launcher and open the private phone link on the same trusted network. |
-| Files stored on the iPhone | Build and run the native iPhone app, then select **Choose a folder → On My iPhone**. |
-| Photos managed by Apple Photos on the Mac | Open **Apple Photos** in the Mac web app and grant access when prompted. |
+| Where you open SwipeClean | What you can review | How to start |
+| --- | --- | --- |
+| Mac web browser | The host Mac’s personal folders, attached drives, and Mac System Photo Library | Run `./swipe-clean --files-only` on the Mac. Open the **On this Mac** link. |
+| Safari or another browser on the phone | That same Mac’s files, attached drives, and Mac System Photo Library. Actions affect the Mac. | Run `./swipe-clean --lan --files-only` on the Mac. On the same trusted Wi-Fi, open its **On your phone** link. Keep the Mac running. |
+| Installed SwipeClean iPhone app | The iPhone’s Files-provider folders and its permitted Photos library, including videos | Run the iPhone target from Xcode. Open **Files** or **Photos** in the app. Once installed, it works independently of the Mac server. |
+
+iOS controls which folders each app may access. **On My iPhone**, iCloud Drive, and installed file providers can expose folders through Files. Private app containers and the iOS system filesystem remain sandboxed.
 
 ## Start on macOS
 
@@ -18,7 +18,7 @@ Download the source using **Code → Download ZIP**, extract it, and open Termin
 ./swipe-clean --files-only
 ```
 
-Open the **On this Mac** link printed in Terminal. To use your phone to review the Mac over trusted Wi-Fi, stop the server with Control-C and run the following command.
+Open the full **On this Mac** link printed in Terminal, including its key. Keep that Terminal open and stop the server with Control-C when finished. To use your phone to review the Mac over trusted Wi-Fi, stop the server with Control-C and run the following command.
 
 ```sh
 ./swipe-clean --lan --files-only
@@ -28,7 +28,7 @@ The **Start SwipeClean on Wi-Fi.command** launcher runs the same command. Keep T
 
 ## Run on iPhone
 
-Open `iPhone/SwipeClean.xcodeproj` in Xcode on a Mac. Select the **SwipeClean** target and an iPhone simulator, then choose **Product → Run**. For a physical iPhone, select your signing team and a unique bundle identifier under **Signing & Capabilities**, choose the connected phone, enable Developer Mode if prompted and run. The deployment target is iOS 17. The iPhone app is distributed as source. It works independently of the Mac server once installed.
+Open `iPhone/SwipeClean.xcodeproj` in Xcode on a Mac. Select the **SwipeClean** target and an iPhone simulator, then choose **Product → Run**. For a physical iPhone, select your signing team and a unique bundle identifier under **Signing & Capabilities**, choose the connected phone, enable Developer Mode if prompted and run. The deployment target is iOS 17. The iPhone app is distributed as source. To update an installed copy, select the same signing team, bundle identifier and physical iPhone, then choose **Product → Run** again. Open **Photos → Connect iPhone Photos** for photos and videos, or **Files → Choose a folder** for documents.
 
 ## Documentation
 

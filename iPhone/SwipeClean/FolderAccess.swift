@@ -110,6 +110,14 @@ final class FolderAccess {
         }
     }
 
+    func previewSelectedFile() throws -> URL {
+        let properties = try root.resourceValues(forKeys: keys)
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true, properties.isPackage != true else {
+            throw ReviewError(message: "Choose an individual file to preview.")
+        }
+        return try preview(entry(root))
+    }
+
     func preview(_ item: Entry) throws -> URL {
         try read(item.url) { actual in
             try verify(item)

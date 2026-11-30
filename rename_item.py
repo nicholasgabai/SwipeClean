@@ -13,31 +13,53 @@ from file_usage import assess, open_by
 def check_rename(review, path):
     paths = [path]
     snapshot = {}
+    metadata = set()
     for entry in paths:
-        # Finder metadata can accompany an otherwise ordinary folder.
-        if entry.name != '.DS_Store' or entry == path:
-            review.check_location(entry)
         info = entry.lstat()
+        if entry != path and stat.S_ISREG(info.st_mode):
+            if entry.name == '.DS_Store':
+                metadata.add(entry)
+            elif entry.name.startswith('._') and len(entry.name) > 2 and (entry.parent / entry.name[2:]).exists():
+                with review.read_regular(entry) as stream:
+                    if stream.read(4) == b'\x00\x05\x16\x07':
+                        metadata.add(entry)
+        if entry not in metadata:
+            review.check_location(entry)
         snapshot[entry] = stamp(info)
         if stat.S_ISDIR(info.st_mode):
             if os.path.ismount(entry):
                 raise ValueError('A mounted volume cannot be renamed here.')
             with os.scandir(entry) as children:
                 for child in children:
-                    if len(paths) >= 256:
-                        raise ValueError('This folder is too large for the dependency check (256 items).')
+                    if len(paths) >= 8192:
+                        raise ValueError('This folder is too large for the dependency check (8,192 items).')
                     paths.append(Path(child.path))
         elif not stat.S_ISREG(info.st_mode):
             raise ValueError('This folder contains a link or special file.')
-    users, error = open_by(*paths)
-    if users or error:
-        raise ValueError('Locked. ' + ('Open in ' + ', '.join(users) if users else 'Could not check open handles.'))
+    # Avoid the command-line length limit when checking several thousand paths.
+    batches = []
+    batch = []
+    byte_count = 0
     for entry in paths:
-        if entry.name == '.DS_Store':
+        length = len(os.fsencode(entry)) + 1
+        if byte_count + length > 128 * 1024:
+            batches.append(batch)
+            batch = []
+            byte_count = 0
+        batch.append(entry)
+        byte_count += length
+    batches.append(batch)
+    for batch in batches:
+        users, error = open_by(*batch)
+        if users or error:
+            raise ValueError('Locked. ' + ('Open in ' + ', '.join(users) if users else 'Could not check open handles.'))
+    candidates = {}
+    for entry in paths:
+        if entry in metadata:
             continue
         if review.history.get('file:'+str(entry), {}).get('action') == 'keep':
             raise ValueError('Locked. This folder contains a file marked Keep.')
-        result = assess(review, {'detail':str(entry)}, check_handles=False, extra_folders=(path.parent,))
+        result = assess(review, {'detail':str(entry)}, check_handles=False, extra_folders=(path.parent,), candidate_cache=candidates)
         if result['locked'] or result['limited']:
             raise ValueError('Locked. ' + (result['reason'] if result['locked'] else 'The reference search was incomplete.') + ' (' + entry.name + ')')
     return snapshot

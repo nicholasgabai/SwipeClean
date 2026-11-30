@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import errno, sys, zipfile, argparse, json, os, pathlib, secrets, shutil, subprocess, time, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler
+from text_editor import edit_text
 from rename_item import rename_item
 from mac_library import applications, photos
 from photo_review import PhotoReview
@@ -82,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
   b=(v if html else json.dumps(v)).encode(); self.send_response(status); self.send_header('Content-Type','text/html; charset=utf-8' if html else 'application/json'); self.send_header('Content-Length',str(len(b))); self.send_header('Connection','close'); self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(b)
  def do_GET(self): self.handle_req(False)
  def do_HEAD(self):
-  if urllib.parse.urlsplit(self.path).path == '/api/preview':
+  if urllib.parse.urlsplit(self.path).path in ('/api/preview','/api/download'):
    self.handle_req(False)
   else:
    self.send_error(405)
@@ -91,14 +92,18 @@ class Handler(BaseHTTPRequestHandler):
   u=urllib.parse.urlparse(self.path)
   query = urllib.parse.parse_qs(u.query)
   scope = self.headers.get('X-Drive') or query.get('drive',[''])[0]
-  if u.path == '/api/preview' and not post:
+  if u.path in ('/api/preview','/api/download') and not post:
    try:
     identifier = query.get('id',[''])[0]
     source, source_lock = preview_source(identifier, scope)
     with source_lock:
      ticket = query.get('ticket',[''])[0]
-     preview = source.open_preview(identifier, ticket)
-     if query.get('compatible') == ['1']:
+     if u.path=='/api/download':
+      item = source.seen.get(identifier)
+      if not item or not secrets.compare_digest(source.ticket(item),ticket): raise ValueError('Unavailable file.')
+      preview = (source.open_file(identifier,item['stamp']), 'application/octet-stream', item['size'], item['title'])
+     else: preview = source.open_preview(identifier, ticket)
+     if u.path=='/api/preview' and query.get('compatible') == ['1']:
       preview[0].close()
       preview = compatible.open(ticket)
    except (OSError, ValueError, RuntimeError):
@@ -120,8 +125,15 @@ class Handler(BaseHTTPRequestHandler):
     return self.send(listing)
    if post:
     length=int(self.headers.get('Content-Length',0))
-    if not 0 < length <= 100000: raise ValueError('Invalid request size')
+    if not 0 < length <= (7*1024**2 if u.path=='/api/text' else 100000): raise ValueError('Invalid request size')
     b=json.loads(self.rfile.read(length))
+    if u.path=='/api/reveal':
+     source, source_lock = preview_source(b['id'], scope)
+     with source_lock:
+      item = source.validate(b['id'])
+      if item['stamp'] != b.get('stamp'): raise ValueError('The file changed. Refresh the folder.')
+      subprocess.run(['/usr/bin/open', '-R', item['detail']], check=True, timeout=10)
+     return self.send(True)
     if u.path=='/api/edit-drive':
      with lock:
       item = external.validate(b['id'])
@@ -155,6 +167,7 @@ class Handler(BaseHTTPRequestHandler):
         if source.validate(b['id'])['stamp']!=item['stamp']: raise ValueError('Refresh the changed video.')
        return self.send({'preview':'/api/preview?'+urllib.parse.urlencode({'id':item['id'],'ticket':ticket,'compatible':1,'drive':scope or ''})})
       info = inspect_file(stream, item)
+      info['download']='/api/download?'+urllib.parse.urlencode({'id':item['id'],'ticket':source.ticket(item),'drive':scope or ''})
      if info.get('media'):
       with source_lock:
        current=source.validate(b['id'])
@@ -187,9 +200,12 @@ class Handler(BaseHTTPRequestHandler):
    i=b['id']
    is_physical = i.startswith(('file:', 'folder:'))
    if (drive or self.files_only) and not is_physical: return self.send({'error':'File review only'},404)
+   if route=='/api/text':
+    return self.send(edit_text(files,files.validate(i),b))
    if route=='/api/rename':
     x=files.validate(i)
-    if x['stamp']!=b.get('stamp'): raise ValueError('Refresh before renaming.')
+    expected = b.get('stamp') or []
+    if (x['stamp'][:2]!=expected[:2] if x['kind']=='folder' else x['stamp']!=expected): raise ValueError('Refresh before renaming.')
     return self.send(rename_item(files,P(x['detail']),b.get('name'),x['stamp'],save))
    if route=='/api/undo':
     r=db[i]

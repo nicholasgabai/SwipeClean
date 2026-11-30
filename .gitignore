@@ -14,3 +14,5 @@ build/
 *.xcarchive
 *.ipa
 *.xcresult
+Signing.local.xcconfig
+**/*.xcodeproj/project.xcworkspace/

@@ -22,6 +22,17 @@ def checked(result):
 
 
 def rename_exclusive(source_dir, name, destination_dir, target):
+    if (name != target and name.casefold() == target.casefold()
+            and os.path.samestat(os.fstat(source_dir), os.fstat(destination_dir))):
+        try:
+            old = os.stat(name, dir_fd=source_dir, follow_symlinks=False)
+            new = os.stat(target, dir_fd=destination_dir, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if os.path.samestat(old, new) and target not in os.listdir(destination_dir):
+                os.rename(name, target, src_dir_fd=source_dir, dst_dir_fd=destination_dir)
+                return
     result = LIBC.renameatx_np(source_dir, os.fsencode(name), destination_dir, os.fsencode(target), RENAME_EXCL)
     if result == 0 or ctypes.get_errno() not in (errno.ENOTSUP, errno.EOPNOTSUPP):
         checked(result)
@@ -31,7 +42,26 @@ def rename_exclusive(source_dir, name, destination_dir, target):
     info = os.stat(name, dir_fd=source_dir, follow_symlinks=False)
     if not stat.S_ISREG(info.st_mode):
         if stat.S_ISDIR(info.st_mode):
-            return transfer_empty(source_dir, name, destination_dir, target, stamp(info))
+            # Reserve an empty directory exclusively. POSIX directory rename
+            # can replace it in one operation, including a populated source.
+            os.mkdir(target, 0o700, dir_fd=destination_dir)
+            reserved = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=destination_dir)
+            try:
+                def still_reserved():
+                    return os.path.samestat(os.fstat(reserved), os.stat(target, dir_fd=destination_dir, follow_symlinks=False))
+                if not still_reserved() or not os.path.samestat(info, os.stat(name, dir_fd=source_dir, follow_symlinks=False)):
+                    raise ValueError('Folder changed before renaming.')
+                os.rename(name, target, src_dir_fd=source_dir, dst_dir_fd=destination_dir)
+            except Exception:
+                if still_reserved():
+                    try:
+                        os.rmdir(target, dir_fd=destination_dir)
+                    except OSError:
+                        pass  # Leave any concurrently added contents intact.
+                raise
+            finally:
+                os.close(reserved)
+            return
         raise ValueError('This filesystem cannot safely rename this item.')
     with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=source_dir), 'rb') as source:
         expected = stamp(os.fstat(source.fileno()))

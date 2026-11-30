@@ -4,7 +4,14 @@ import UniformTypeIdentifiers
 
 @main
 struct SwipeCleanApp: App {
-    var body: some Scene { WindowGroup { ReviewView() } }
+    var body: some Scene {
+        WindowGroup {
+            TabView {
+                ReviewView().tabItem { Label("Files", systemImage: "folder") }
+                PhonePhotos().tabItem { Label("Photos", systemImage: "photo.on.rectangle") }
+            }
+        }
+    }
 }
 
 struct ReviewView: View {
@@ -14,6 +21,7 @@ struct ReviewView: View {
     @State private var kept = Set<URL>()
     @State private var later = [URL]()
     @State private var selecting = false
+    @State private var selectingFolder = true
     @State private var showingBin = false
     @State private var moving: Entry?
     @State private var removal: Entry?
@@ -63,6 +71,10 @@ struct ReviewView: View {
     func pick(_ result: Result<URL, Error>) {
         do {
             let selection = try FolderAccess(result.get())
+            if !selectingFolder {
+                work({ try selection.previewSelectedFile() }) { copy in snapshot = copy; preview = copy }
+                return
+            }
             access = selection
             kept.removeAll()
             later.removeAll()
@@ -158,7 +170,8 @@ struct ReviewView: View {
                     if sortedRows.isEmpty { Text(showingBin ? "The review bin is empty." : "No eligible items here.").foregroundStyle(.secondary) }
                 } else {
                     Section {
-                        Button("Choose a folder", systemImage: "folder") { selecting = true }
+                        Button("Choose a folder", systemImage: "folder") { selectingFolder = true; selecting = true }
+                        Button("Preview a file", systemImage: "doc") { selectingFolder = false; selecting = true }
                     } footer: { Text("Choose a folder from On My iPhone, iCloud Drive, or another Files location.") }
                 }
             }
@@ -168,7 +181,8 @@ struct ReviewView: View {
             .toolbar {
                 if access != nil {
                     Menu("Options") {
-                        Button("Choose another folder") { selecting = true }
+                        Button("Choose another folder") { selectingFolder = true; selecting = true }
+                        Button("Preview a file") { selectingFolder = false; selecting = true }
                         if let folder {
                             Button("Refresh") { load(folder, bin: showingBin) }
                             Button("Review bin") { moving = nil; load(folder, bin: true) }
@@ -178,7 +192,7 @@ struct ReviewView: View {
                 }
             }
         }
-        .fileImporter(isPresented: $selecting, allowedContentTypes: [.folder], onCompletion: pick)
+        .fileImporter(isPresented: $selecting, allowedContentTypes: selectingFolder ? [.folder] : [.item], onCompletion: pick)
         .quickLookPreview($preview)
         .onChange(of: preview) { _, url in
             if url == nil, let snapshot {

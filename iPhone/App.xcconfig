@@ -11,3 +11,5 @@ CODE_SIGN_STYLE = Automatic
 SUPPORTED_PLATFORMS = iphoneos iphonesimulator
 SUPPORTS_MACCATALYST = NO
 ALWAYS_SEARCH_USER_PATHS = NO
+INFOPLIST_KEY_NSPhotoLibraryUsageDescription = Browse photos and videos on this iPhone and delete only items you confirm.
+#include? "Signing.local.xcconfig"

@@ -73,6 +73,14 @@ class MacReviewTests(unittest.TestCase):
         rename_item(self.review,new,self.photo.name,row['dest_stamp'],lambda:None,row['id'])
         self.assertTrue(self.photo.exists())
 
+    def test_rename_large_media_folder(self):
+        album = self.pictures/'Collection'
+        album.mkdir()
+        for n in range(520):
+            (album / f'{n}.jpeg').touch()
+        new = self.rename(album, 'Renamed collection')
+        self.assertEqual(len(list(new.iterdir())), 520)
+
     def test_rollback_on_history_write_failure(self):
         def fail():
             raise OSError('disk full')

@@ -17,6 +17,8 @@ MEDIA = {
     '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif',
     '.heic': 'image/heic', '.heif': 'image/heif', '.bmp': 'image/bmp',
     '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
+    '.avi': 'video/x-msvideo', '.mkv': 'video/x-matroska', '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg',
+    '.opus': 'audio/ogg', '.caf': 'audio/x-caf', '.m2ts': 'video/mp2t',
     '.webm': 'video/webm', '.ogv': 'video/ogg',
     '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
     '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',

@@ -34,6 +34,7 @@ dialog::backdrop{background:#050910bb}.picker-list{display:grid;gap:5px;margin:1
 .library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:10px}
 .photo-choice{display:grid;gap:4px;align-content:start;min-width:0}.photo-choice .photo-tile{width:100%}.photo-tile{text-align:left;min-width:0;overflow-wrap:anywhere}.photo-tile img{display:block;width:100%;aspect-ratio:1;object-fit:contain;margin-bottom:8px}
 .app-search{width:100%;font:inherit;padding:10px;margin:10px 0}
+dialog input,dialog textarea,details input[type=search]{width:100%;padding:9px;font:inherit;margin:10px 0}dialog textarea{font:14px/1.5 monospace}.folder{flex-wrap:wrap}.folder strong{overflow-wrap:anywhere}
 </style>
 <main>
 <header><h1>SwipeClean</h1><nav aria-label="Views" class="toolbar"><button onclick="homeFiles()">Files</button><button onclick="showDrives()">External drives</button><button onclick="showApps()">Applications</button><button onclick="showPhotos()">Apple Photos</button><!--other-tools--><button onclick="historyView()">Review history</button></nav></header>
@@ -61,9 +62,9 @@ function button(label, fn, cls) {
   b.onclick = fn;
   return b;
 }
-async function api(path, data) {
+async function api(path, data, scope=driveScope) {
   const options = {headers:{'X-Key':key}};
-  if (driveScope) options.headers['X-Drive']=driveScope;
+  if (scope) options.headers['X-Drive']=scope;
   if (data !== undefined) {
     options.method = 'POST';
     options.headers['Content-Type'] = 'application/json';
@@ -97,7 +98,9 @@ function folderRow(folder) {
   icon.setAttribute('aria-hidden','true');
   open.append(icon, node('strong',folder.title));
   open.setAttribute('aria-label', 'Open ' + folder.title);
-  row.append(open, button('Keep folder', () => keepFolder(folder), 'keep'));
+  row.append(open);
+  if (trail.length) row.append(button('Rename',()=>directAction(folder,'rename',()=>browse(trail))));
+  row.append(button('Keep folder', () => keepFolder(folder), 'keep'));
   return row;
 }
 async function browse(path, notice='') {
@@ -142,6 +145,7 @@ async function browse(path, notice='') {
     dirs.forEach(dir => fragment.append(folderRow(dir)));
     list.append(fragment);
     queue = rows.filter(x=>x.kind==='file');
+    if (queue.length) list.append(fileList(queue,()=>browse(trail)));
     renderQueue();
     status(notice);
   } catch (e) { if (id === revision) status(e.message); }
@@ -164,6 +168,10 @@ async function showDrives(path=[], offset=0) {
     }), ' ', button('Drive review history',()=>{
       driveScope=path[0].id.split(':')[1]; historyView();
     }),' ');
+  }
+  if (path.length>1 && path[0]?.editable) {
+    el('extra').append(button('Rename',()=>directAction(selected,'rename',()=>showDrives(path.slice(0,-1),selected.parentOffset))));
+    if (selected.kind==='file') el('extra').append(button('Edit contents',()=>directAction(selected,'edit',()=>showDrives(path.slice(0,-1),selected.parentOffset))));
   }
   if (selected?.kind==='file') {
     const card=node('article',undefined,'card');
@@ -190,6 +198,8 @@ async function showDrives(path=[], offset=0) {
         open.append(node('strong',item.title));
         row.append(open);
         if (item.kind==='file') row.append(node('small',formatSize(item.size)));
+        if (path[0]?.editable) row.append(button('Rename',()=>directAction(item,'rename',()=>showDrives(path,offset))));
+        if (item.kind==='file' && path[0]?.editable) row.append(button('Edit',()=>directAction(item,'edit',()=>showDrives(path,offset))));
       }
       list.append(row);
     }
@@ -276,10 +286,11 @@ function mediaPreview(item, panel) {
   player.src = item.preview;
   panel.append(player, facts);
 }
+let previewSerial=0;
 function filePreview(item, card, openImmediately=false) {
   const panel = node('section');
   panel.className = 'inspection';
-  panel.id = 'file-preview';
+  panel.id = 'file-preview-'+(++previewSerial);
   panel.hidden = true;
   const toggle = button('Preview', async () => {
     if (!panel.hidden) {
@@ -315,8 +326,13 @@ function filePreview(item, card, openImmediately=false) {
         image.src = info.image;
         content.append(node('small',info.imageLabel || 'First page'),image);
       } else if (info.text !== undefined) {
-        content.append(node('small',info.truncated?'Text excerpt · beginning of file':'Text preview'),node('pre',info.text));
+        content.append(node('small',(info.label || 'Text preview')+(info.truncated?' · excerpt':'')),node('pre',info.text));
       } else content.append(node('p',info.message,'detail'));
+      const download=node('a','Download original'); download.href=info.download; download.download=item.title;
+      content.append(download,' ',button('Show in Finder on Mac',async()=>{
+        try { await api('reveal',{id:item.id,stamp:item.stamp}); }
+        catch(e) { content.append(node('p',e.message,'detail')); }
+      }));
     } catch(e) { if (content.isConnected) content.replaceChildren(node('p',e.message,'detail')); }
   },'preview-button');
   toggle.setAttribute('aria-expanded','false');
@@ -463,17 +479,83 @@ function renderQueue() {
   }
   card.append(actions); area.append(card);
 }
-async function renameCurrent(item) {
-  if(saving || (item.kind==='file' && !item.moveAllowed)) return;
-  const name=prompt('New name for '+item.detail, item.title);
-  if(!name || name===item.title) return;
-  saving=true;
-  status('Checking dependencies before renaming…');
-  let path;
-  try { path=await api('rename',{id:item.id,stamp:item.stamp,name}); }
-  catch(e) { status(e.message); return; }
-  finally { saving=false; }
-  await browse(item.kind==='folder'?trail.slice(0,-1):trail, 'Renamed to '+path);
+function fileList(items, refresh) {
+  const details=node('details'), search=node('input'), list=node('div');
+  details.append(node('summary','Choose a file ('+items.length+')'));
+  search.type='search'; search.placeholder='Find a file by name'; search.setAttribute('aria-label',search.placeholder);
+  details.append(search,list);
+  let limit=60;
+  function draw() {
+    list.replaceChildren();
+    const matches=items.filter(item=>item.title.toLowerCase().includes(search.value.toLowerCase()));
+    for (const item of matches.slice(0,limit)) {
+      const row=node('div',undefined,'folder');
+      row.append(node('strong',item.title),button('Preview',()=>{
+        const dialog=node('dialog'), close=button('Close',()=>dialog.close());
+        dialog.append(node('h3',item.title),close); document.body.append(dialog);
+        dialog.addEventListener('close',()=>{dialog.querySelector('video,audio')?.pause();dialog.remove();},{once:true});
+        dialog.showModal(); filePreview(item,dialog,true);
+      }),button('Rename',()=>directAction(item,'rename',refresh)),
+        button('Edit',()=>directAction(item,'edit',refresh)));
+      list.append(row);
+    }
+    if (matches.length>limit) list.append(button('Show more files',()=>{limit+=60;draw();}));
+    if (!matches.length) list.append(node('p','No matching files.'));
+  }
+  details.ontoggle=()=>{if(details.open)draw();}; search.oninput=()=>{limit=60;draw();};
+  return details;
+}
+function renameCurrent(item) {
+  const next=item.kind==='folder' && trail.at(-1)?.id===item.id?trail.slice(0,-1):trail;
+  return directAction(item,'rename',()=>browse(next));
+}
+async function directAction(item, action, refresh) {
+  if (saving) return;
+  const dialog=node('dialog'), heading=node('h3',(action==='rename'?'Rename ':'Edit ')+item.title);
+  const message=node('p','','detail'), controls=node('div',undefined,'toolbar');
+  message.setAttribute('role','status');
+  const close=button('Close',()=>dialog.close());
+  controls.append(close); dialog.append(heading,message,controls); document.body.append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true}); dialog.showModal();
+  let scope=driveScope, id=item.id;
+  const payload=()=>({id,stamp:item.stamp});
+  async function save(path, data) {
+    saving=true; close.disabled=true; submit.disabled=true;
+    dialog.oncancel=e=>e.preventDefault();
+    message.textContent=action==='rename'?'Checking dependencies and renaming…':'Saving changes…';
+    try { await api(path,data,scope); }
+    catch(e) { message.textContent=e.message; return; }
+    finally { saving=false; close.disabled=false; submit.disabled=false; dialog.oncancel=null; }
+    dialog.close(); await refresh();
+    status(action==='rename'?'Renamed '+item.title+' to '+input.value+'.':'Saved changes to '+item.title+'.');
+  }
+  let input, submit;
+  try {
+    if (action==='edit') {
+      controls.prepend(button('Show in Finder on Mac',async()=>{
+        try { await api('reveal',{id:item.id,stamp:item.stamp}); message.textContent='Selected in Finder. Open it with the app you use to edit it.'; }
+        catch(e) { message.textContent=e.message; }
+      }));
+    }
+    if (id.startsWith('external:')) {
+      const editor=await api('edit-drive',payload(),'');
+      id=editor.focus || editor.trail.at(-1).id; scope=editor.scope;
+    }
+    if (!dialog.open) return;
+    if (action==='rename') {
+      input=node('input'); input.value=item.title; input.setAttribute('aria-label','New name');
+      submit=button('Save name',()=>save('rename',{...payload(),name:input.value}));
+      input.onkeydown=e=>{if(e.key==='Enter' && !submit.disabled) submit.click();};
+    } else {
+      message.textContent='Opening document…';
+      const doc=await api('text',payload(),scope); if(!dialog.open)return;
+      message.textContent=''; input=node('textarea'); input.rows=14; input.value=doc.text;
+      input.setAttribute('aria-label','File contents');
+      submit=button('Save changes',()=>save('text',{...payload(),version:doc.version,text:input.value}));
+    }
+    dialog.insertBefore(input,message); controls.prepend(submit); input.focus();
+    if(action==='rename') input.select();
+  } catch(e) { message.textContent=e.message; }
 }
 async function decide(action) {
   if (!current || saving) return;
@@ -531,7 +613,7 @@ async function showApps() {
       }
       if(!list.childElementCount) list.append(node('p','No matching applications.'));
     }
-    search.oninput=draw; draw();
+    search.oninput=()=>{limit=60;draw();}; draw();
   } catch(e){if(id===revision) status(e.message);}
 }
 

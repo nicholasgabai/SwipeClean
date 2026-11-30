@@ -29,7 +29,7 @@ class DriveEditingTests(unittest.TestCase):
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             scope = ''
-            def api(route, data=None):
+            def api(route, data=None, expected_error=False):
                 conn = HTTPConnection('127.0.0.1', server.server_port)
                 try:
                     conn.request('POST' if data is not None else 'GET', '/api/'+route,
@@ -37,7 +37,8 @@ class DriveEditingTests(unittest.TestCase):
                                  {'X-Key':swipeclean.token, 'X-Drive':scope})
                     response = conn.getresponse()
                     payload = json.loads(response.read())
-                    self.assertLess(response.status, 300, payload)
+                    if expected_error: self.assertEqual(response.status, 400, payload)
+                    else: self.assertLess(response.status, 300, payload)
                     return payload
                 finally:
                     conn.close()
@@ -51,6 +52,22 @@ class DriveEditingTests(unittest.TestCase):
                 parent = editor['trail'][-1]
                 def listing():
                     return api('folder?'+urlencode({'parent':parent['id']}))['rows']
+                # Rename a populated folder directly, preserving its children and history.
+                api('rename',dict(parent,name='Renamed album'))
+                self.assertEqual((disk/'Renamed album'/'sample.txt').read_bytes(), b'synthetic')
+                record, = api('history')
+                api('undo',record)
+                root_rows = api('folder?'+urlencode({'parent':editor['trail'][0]['id']}))['rows']
+                parent, = root_rows
+                current, = listing()
+                doc = api('text',current)
+                api('text',dict(current,version=doc['version'],text='Edited'))
+                self.assertEqual(file.read_bytes(),b'Edited')
+                api('text',dict(current,version=doc['version'],text='stale'),expected_error=True)
+                self.assertEqual(file.read_bytes(),b'Edited')
+                current, = listing()
+                doc = api('text',current)
+                api('text',dict(current,version=doc['version'],text='synthetic'))
                 current, = listing()
                 self.assertEqual(editor['focus'],current['id'])
                 api('rename',dict(current,name='renamed.txt'))

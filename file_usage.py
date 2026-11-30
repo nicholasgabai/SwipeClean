@@ -1,6 +1,7 @@
 """Look for local evidence before suggesting what to do with a review item."""
 from itertools import islice
 from pathlib import Path
+import ctypes
 import os
 import re
 import subprocess
@@ -15,7 +16,23 @@ MAX_BYTES = 65536
 MAX_ENTRIES = 512
 
 
-def assess(review, item, *, check_handles=True, extra_folders=()):
+def reference_candidates(folder, cache):
+    if cache is not None and folder in cache:
+        return cache[folder]
+    with os.scandir(folder) as entries:
+        if cache is None:
+            result = list(islice(entries, MAX_ENTRIES + 1))
+        else:
+            # A directory rename checks each descendant. Scan its neighborhood once.
+            relevant = (entry for entry in entries if not entry.name.startswith('.') and
+                        (entry.is_symlink() or Path(entry.name).suffix.lower() in SOURCES or
+                         entry.name.lower() in MANIFESTS))
+            result = list(islice(relevant, MAX_ENTRIES + 1))
+            cache[folder] = result
+    return result
+
+
+def assess(review, item, *, check_handles=True, extra_folders=(), candidate_cache=None):
     path = Path(item['detail'])
     root = next(root for root in review.roots if root in path.parents)
     places = [path.parent]
@@ -29,8 +46,7 @@ def assess(review, item, *, check_handles=True, extra_folders=()):
     pattern = re.compile(r'(?<![\w.-])' + re.escape(path.name) + r'(?![\w.-])')
     for folder in places:
         try:
-            with os.scandir(folder) as entries:
-                candidates = list(islice(entries, MAX_ENTRIES + 1))
+            candidates = reference_candidates(folder, candidate_cache)
             limited |= len(candidates) > MAX_ENTRIES
             for entry in sorted(candidates[:MAX_ENTRIES], key=lambda e: e.name):
                 source = Path(entry.path)
@@ -85,10 +101,37 @@ def assess(review, item, *, check_handles=True, extra_folders=()):
                 folders=[str(p.relative_to(root.parent)) for p in places])
 
 
+def process_names_for_path(path):
+    # Ask the kernel about this specific file. lsof scans other mounts as well,
+    # which can stall or emit unrelated warnings on busy Macs.
+    library = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+    capacity = 32
+    while True:
+        pids = (ctypes.c_int * capacity)()
+        size = ctypes.sizeof(pids)
+        count = library.proc_listpidspath(1, 0, os.fsencode(path), 0, pids, size)  # PROC_ALL_PIDS
+        if count < 0:
+            raise OSError(ctypes.get_errno(), 'Could not check open file handles.')
+        if count < size:
+            break
+        capacity *= 2
+    names = set()
+    for pid in pids[:count // ctypes.sizeof(ctypes.c_int)]:
+        buf = ctypes.create_string_buffer(256)
+        length = library.proc_name(pid, buf, len(buf))
+        names.add(os.fsdecode(buf.value) if length > 0 else f'Process {pid}')
+    return sorted(names)
+
+
 def open_by(*paths):
+    if len(paths) <= 8:
+        try:
+            return sorted({name for path in paths for name in process_names_for_path(path)}), False
+        except (AttributeError, OSError):
+            pass  # Use the existing batch checker if libproc is unavailable.
     try:
         result = subprocess.run(['/usr/sbin/lsof', '-nP', '-Fpc', '--', *map(str, paths)],
-                                capture_output=True, timeout=4)
+                                capture_output=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return [], True
     names = {line[1:] for line in result.stdout.decode(errors='replace').splitlines()
