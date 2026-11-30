@@ -38,7 +38,7 @@ The Mac queries open file handles with libproc for small selections and uses lso
 | Text and PDF files | Text inspection samples up to 16 KiB and returns up to 4,000 characters. Supported PDFs up to 24 MiB can show a first-page preview. |
 | Documents and archives on the host | DOCX and ODT text, first-slide PPTX text, first-worksheet XLSX cells, and ZIP member names for archives up to 32 MiB. Original download and Finder reveal are also available. |
 | Other host images | TIFF, selected camera RAW formats, PSD and ICNS use the macOS image decoder when the installed codec supports the file. |
-| Native iPhone | Files uses Quick Look. The Photos tab fetches authorized images and videos in pages of 50. Focused review advances through a snapshot of the authorized library. Keep decisions and their undo history are held in memory. PhotoKit handles thumbnails and deletion, and AVKit handles video playback. The native app does not invoke the Mac transcoder. |
+| Native iPhone | Files uses Quick Look. The Photos tab fetches authorized images and videos in pages of 50. Focused review follows the library order at the time a thumbnail is opened and skips unavailable assets during navigation. Keep and Back change only the review position. PhotoKit handles thumbnails and deletion, and AVKit handles video playback. The native app does not invoke the Mac transcoder. |
 
 ## Access and privacy
 

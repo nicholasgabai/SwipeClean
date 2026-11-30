@@ -10,32 +10,12 @@ private final class PhoneLibrary: NSObject, ObservableObject, PHPhotoLibraryChan
     @Published var offset = 0
     let pageSize = 50
     private(set) var assets: PHFetchResult<PHAsset>?
-    @Published private(set) var kept = Set<String>()
-    private var keepOrder: [String] = []
-
-    func keep(_ asset: PHAsset) {
-        if kept.insert(asset.localIdentifier).inserted { keepOrder.append(asset.localIdentifier) }
-    }
-
-    func undoKeep() -> String? {
-        guard let id = keepOrder.popLast() else { return nil }
-        kept.remove(id)
-        return id
-    }
-
-    func didDelete(_ asset: PHAsset) {
-        kept.remove(asset.localIdentifier)
-        keepOrder.removeAll { $0 == asset.localIdentifier }
-        refresh()
-    }
     private var observing = false
 
     func refresh(start: Int? = nil) {
         permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard permission == .authorized || permission == .limited else {
             assets = nil
-            kept.removeAll()
-            keepOrder.removeAll()
             total = 0
             page = []
             return
@@ -118,11 +98,6 @@ struct PhonePhotos: View {
                                     } label: {
                                         AssetImage(asset: asset, thumbnail: true)
                                             .frame(height: 105).clipped()
-                                            .overlay(alignment: .topLeading) {
-                                                if library.kept.contains(asset.localIdentifier) {
-                                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .green)
-                                                }
-                                            }
                                             .overlay(alignment: .bottomTrailing) {
                                                 if asset.mediaType == .video {
                                                     Image(systemName: "play.fill").foregroundStyle(.white)
@@ -144,9 +119,6 @@ struct PhonePhotos: View {
             .navigationTitle("iPhone Photos")
             .onAppear { library.refresh() }
             .onChange(of: phase) { _, next in if next == .active { library.refresh() } }
-            .toolbar {
-                if !library.kept.isEmpty { Button("Undo Keep") { _ = library.undoKeep() } }
-            }
             .sheet(item: $selected) { start in
                 AssetReview(start: start, library: library)
             }
@@ -216,29 +188,31 @@ private struct AssetReview: View {
         index < start.assets.count ? start.assets.object(at: index) : nil
     }
 
-    private func advance() {
-        drag = 0
-        var next = index + 1
-        while next < start.assets.count {
-            let candidate = start.assets.object(at: next)
-            if !library.kept.contains(candidate.localIdentifier),
-               PHAsset.fetchAssets(withLocalIdentifiers: [candidate.localIdentifier], options: nil).count > 0 { break }
-            next += 1
+    private func adjacentIndex(step: Int) -> Int? {
+        guard let available = library.assets else { return nil }
+        var candidate = index + step
+        while (0..<start.assets.count).contains(candidate) {
+            if available.index(of: start.assets.object(at: candidate)) != NSNotFound { return candidate }
+            candidate += step
         }
-        index = next
+        return nil
+    }
+
+    private func advance() {
+        index = adjacentIndex(step: 1) ?? start.assets.count
     }
 
     private func decide(keep: Bool) {
         guard let asset, !deleting else { return }
         message = ""
-        guard let current = PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil).firstObject else {
+        if keep {
             advance()
-            message = "That item is no longer available."
             return
         }
-        if keep {
-            library.keep(current)
+        guard let current = PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil).firstObject else {
+            library.refresh()
             advance()
+            message = "That item is no longer available."
             return
         }
         guard current.canPerform(.delete) else {
@@ -252,22 +226,13 @@ private struct AssetReview: View {
                 try await PHPhotoLibrary.shared().performChanges {
                     PHAssetChangeRequest.deleteAssets([current] as NSArray)
                 }
-                library.didDelete(current)
+                library.refresh()
                 advance()
                 message = "Deleted. To undo, open Recently Deleted in Photos and tap Recover."
             } catch {
                 message = "Deletion did not finish. " + error.localizedDescription
             }
         }
-    }
-
-    private func undo() {
-        guard let id = library.undoKeep() else { return }
-        if let restored = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
-            let previous = start.assets.index(of: restored)
-            if previous != NSNotFound { index = previous }
-        }
-        message = "Keep undone."
     }
 
     private func swipe(videoHeight: CGFloat? = nil) -> some Gesture {
@@ -330,7 +295,11 @@ private struct AssetReview: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Undo Keep", action: undo).disabled(library.kept.isEmpty || deleting)
+                    Button("Back") {
+                        if let previous = adjacentIndex(step: -1) { index = previous }
+                        message = ""
+                    }
+                    .disabled(adjacentIndex(step: -1) == nil || deleting)
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(deleting) }
             }

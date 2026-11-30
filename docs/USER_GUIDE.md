@@ -53,7 +53,7 @@ Keep and Later apply to the current iPhone review session. **Options → Show ke
 
 In the native app, choose **Photos → Connect iPhone Photos**. Grant full access to browse the whole accessible library, or limited access for just the assets you select. Use **Open Settings** to change a previous choice. Browse 50 thumbnails per page. Tap any thumbnail to begin focused review there. Swipe right to keep the item and advance, or swipe left to request deletion. **Keep →** and **← Delete** perform the same actions. Videos have playback controls. Cloud-backed previews may take time to load.
 
-**Undo Keep** reverses the most recent Keep in this app session. Kept items have a checkmark in the grid. A deletion goes directly to Apple Photos, which can ask for system confirmation. Cancel to stay on the same item. With iCloud Photos enabled, deletions sync across devices. To recover a deleted photo or video within 30 days, open Apple Photos and choose **Recently Deleted → [item] → Recover**. [Apple’s recovery guide](https://support.apple.com/en-us/124460)
+**Keep** leaves the item as it is and advances. Tap **Back** to revisit the previous available photo or video, including after reaching the end. You can delete it there, or tap **Done** and choose any thumbnail to start from that point. A deletion goes directly to Apple Photos, which can ask for system confirmation. Cancel to stay on the same item. With iCloud Photos enabled, deletions sync across devices. To recover a deleted photo or video within 30 days, open Apple Photos and choose **Recently Deleted → [item] → Recover**. [Apple’s recovery guide](https://support.apple.com/en-us/124460)
 
 ## Review Apple Photos on the Mac
 
