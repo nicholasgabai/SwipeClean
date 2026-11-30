@@ -365,11 +365,12 @@ function chooseDestination(item) {
   dialog.setAttribute('aria-labelledby','picker-title');
   const heading=node('h3','Choose a destination');
   heading.id='picker-title';
-  const trail=[], location=node('p',undefined,'detail'), list=node('div',undefined,'picker-list');
+  const destinationTrail=trail.map(folder=>({path:folder.detail, name:folder.title}));
+  const location=node('p',undefined,'detail'), list=node('div',undefined,'picker-list');
   const target=node('p',undefined,'picker-path'), message=node('p',undefined,'detail');
   message.setAttribute('role','status');
   let result=null, selected=null, requestNumber=0, parentIdentity=null, creating=false;
-  const back=button('Up one level',()=>{trail.pop(); load();});
+  const back=button('Up one level',()=>{destinationTrail.pop(); load();});
   const move=button('Move here',()=>{
     if (!selected) return;
     result=selected;
@@ -401,9 +402,9 @@ function chooseDestination(item) {
     if (creating || !parentIdentity) return;
     creating=true; name.disabled=create.disabled=dismiss.disabled=true;
     try {
-      const child=await api('create-folder',{id:item.id,stamp:item.stamp,folder:trail[trail.length-1].path,
+      const child=await api('create-folder',{id:item.id,stamp:item.stamp,folder:destinationTrail[destinationTrail.length-1].path,
         folder_identity:parentIdentity,name:name.value});
-      trail.push(child); setEditing(false); await load(); move.focus();
+      destinationTrail.push(child); setEditing(false); await load(); move.focus();
     } catch(error) {message.textContent=error.message;}
     finally {creating=false; name.disabled=create.disabled=dismiss.disabled=false;}
   };
@@ -417,15 +418,15 @@ function chooseDestination(item) {
   document.body.append(dialog);
   async function load() {
     const version=++requestNumber;
-    selected=null; parentIdentity=null; move.disabled=true; newFolder.hidden=true; back.disabled=!trail.length;
-    const folder=trail[trail.length-1]?.path;
+    selected=null; parentIdentity=null; move.disabled=true; newFolder.hidden=true; back.disabled=!destinationTrail.length;
+    const folder=destinationTrail[destinationTrail.length-1]?.path;
     location.textContent=folder || 'Choose a starting folder on your Mac';
     list.replaceChildren(); target.hidden=true; message.textContent='Loading folders…';
     try {
       const data=await api('destinations',{id:item.id,stamp:item.stamp,folder});
       if (version!==requestNumber || !dialog.open) return;
       parentIdentity=data.identity; newFolder.hidden=!parentIdentity;
-      for(const child of data.children) list.append(button(child.name,()=>{trail.push(child);load();}));
+      for(const child of data.children) list.append(button(child.name,()=>{destinationTrail.push(child);load();}));
       if (data.destination) {
         target.hidden=false; target.textContent='Move to '+data.destination;
         if (!data.problem) {

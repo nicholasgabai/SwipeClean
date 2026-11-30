@@ -8,12 +8,34 @@ private final class PhoneLibrary: NSObject, ObservableObject, PHPhotoLibraryChan
     @Published var page: [PHAsset] = []
     @Published var total = 0
     @Published var offset = 0
-    let pageSize = 48
+    let pageSize = 50
+    private(set) var assets: PHFetchResult<PHAsset>?
+    @Published private(set) var kept = Set<String>()
+    private var keepOrder: [String] = []
+
+    func keep(_ asset: PHAsset) {
+        if kept.insert(asset.localIdentifier).inserted { keepOrder.append(asset.localIdentifier) }
+    }
+
+    func undoKeep() -> String? {
+        guard let id = keepOrder.popLast() else { return nil }
+        kept.remove(id)
+        return id
+    }
+
+    func didDelete(_ asset: PHAsset) {
+        kept.remove(asset.localIdentifier)
+        keepOrder.removeAll { $0 == asset.localIdentifier }
+        refresh()
+    }
     private var observing = false
 
     func refresh(start: Int? = nil) {
         permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard permission == .authorized || permission == .limited else {
+            assets = nil
+            kept.removeAll()
+            keepOrder.removeAll()
             total = 0
             page = []
             return
@@ -27,6 +49,7 @@ private final class PhoneLibrary: NSObject, ObservableObject, PHPhotoLibraryChan
                                         PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let assets = PHAsset.fetchAssets(with: options)
+        self.assets = assets
         total = assets.count
         offset = max(0, min(start ?? offset, (max(0, total - 1) / pageSize) * pageSize))
         page = (offset..<min(total, offset + pageSize)).map { assets.object(at: $0) }
@@ -41,10 +64,16 @@ private final class PhoneLibrary: NSObject, ObservableObject, PHPhotoLibraryChan
     }
 }
 
+private struct FocusStart: Identifiable {
+    let id = UUID()
+    let assets: PHFetchResult<PHAsset>
+    let index: Int
+}
+
 struct PhonePhotos: View {
     @StateObject private var library = PhoneLibrary()
     @Environment(\.scenePhase) private var phase
-    @State private var selected: PHAsset?
+    @State private var selected: FocusStart?
     @State private var requesting = false
 
     var body: some View {
@@ -81,9 +110,19 @@ struct PhonePhotos: View {
                             }.padding(.horizontal)
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96))], spacing: 5) {
                                 ForEach(library.page, id: \.localIdentifier) { asset in
-                                    Button { selected = asset } label: {
+                                    Button {
+                                        if let assets = library.assets {
+                                            let index = assets.index(of: asset)
+                                            if index != NSNotFound { selected = FocusStart(assets: assets, index: index) }
+                                        }
+                                    } label: {
                                         AssetImage(asset: asset, thumbnail: true)
                                             .frame(height: 105).clipped()
+                                            .overlay(alignment: .topLeading) {
+                                                if library.kept.contains(asset.localIdentifier) {
+                                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .green)
+                                                }
+                                            }
                                             .overlay(alignment: .bottomTrailing) {
                                                 if asset.mediaType == .video {
                                                     Image(systemName: "play.fill").foregroundStyle(.white)
@@ -105,8 +144,11 @@ struct PhonePhotos: View {
             .navigationTitle("iPhone Photos")
             .onAppear { library.refresh() }
             .onChange(of: phase) { _, next in if next == .active { library.refresh() } }
-            .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
-                if let selected { AssetReview(asset: selected) }
+            .toolbar {
+                if !library.kept.isEmpty { Button("Undo Keep") { _ = library.undoKeep() } }
+            }
+            .sheet(item: $selected) { start in
+                AssetReview(start: start, library: library)
             }
         }
     }
@@ -156,48 +198,164 @@ private struct AssetImage: View {
 }
 
 private struct AssetReview: View {
-    let asset: PHAsset
+    let start: FocusStart
+    @ObservedObject var library: PhoneLibrary
     @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer?
-    @State private var request = PHInvalidImageRequestID
-    @State private var generation = UUID()
-    @State private var message = ""
-    @State private var confirming = false
+    @State private var index: Int
     @State private var deleting = false
+    @State private var message = ""
+    @State private var drag: CGFloat = 0
+
+    init(start: FocusStart, library: PhoneLibrary) {
+        self.start = start
+        self.library = library
+        _index = State(initialValue: start.index)
+    }
+
+    private var asset: PHAsset? {
+        index < start.assets.count ? start.assets.object(at: index) : nil
+    }
+
+    private func advance() {
+        drag = 0
+        var next = index + 1
+        while next < start.assets.count {
+            let candidate = start.assets.object(at: next)
+            if !library.kept.contains(candidate.localIdentifier),
+               PHAsset.fetchAssets(withLocalIdentifiers: [candidate.localIdentifier], options: nil).count > 0 { break }
+            next += 1
+        }
+        index = next
+    }
+
+    private func decide(keep: Bool) {
+        guard let asset, !deleting else { return }
+        message = ""
+        guard let current = PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil).firstObject else {
+            advance()
+            message = "That item is no longer available."
+            return
+        }
+        if keep {
+            library.keep(current)
+            advance()
+            return
+        }
+        guard current.canPerform(.delete) else {
+            message = "Photos does not allow this item to be deleted."
+            return
+        }
+        deleting = true
+        Task { @MainActor in
+            defer { deleting = false }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.deleteAssets([current] as NSArray)
+                }
+                library.didDelete(current)
+                advance()
+                message = "Deleted. To undo, open Recently Deleted in Photos and tap Recover."
+            } catch {
+                message = "Deletion did not finish. " + error.localizedDescription
+            }
+        }
+    }
+
+    private func undo() {
+        guard let id = library.undoKeep() else { return }
+        if let restored = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
+            let previous = start.assets.index(of: restored)
+            if previous != NSNotFound { index = previous }
+        }
+        message = "Keep undone."
+    }
+
+    private func swipe(videoHeight: CGFloat? = nil) -> some Gesture {
+        DragGesture(minimumDistance: 18)
+            .onChanged { value in
+                if value.startLocation.y < (videoHeight.map { $0 - 60 } ?? .infinity),
+                   !deleting, abs(value.translation.width) > abs(value.translation.height) {
+                    drag = max(-100, min(100, value.translation.width))
+                }
+            }
+            .onEnded { value in
+                drag = 0
+                guard value.startLocation.y < (videoHeight.map { $0 - 60 } ?? .infinity) else { return }
+                let dx = value.translation.width
+                if abs(dx) >= 65, abs(dx) > 1.4 * abs(value.translation.height) {
+                    decide(keep: dx > 0)
+                }
+            }
+    }
 
     var body: some View {
         NavigationStack {
-            VStack {
-                if asset.mediaType == .video {
-                    if let player { VideoPlayer(player: player) }
-                    else if message.isEmpty { ProgressView("Loading video…") }
-                } else { AssetImage(asset: asset, thumbnail: false) }
-                Text("\(asset.pixelWidth) × \(asset.pixelHeight)").font(.caption)
-                if let date = asset.creationDate { Text(date.formatted()).font(.caption) }
-                if !message.isEmpty { Text(message).padding() }
-                Button("Delete from Photos", role: .destructive) { confirming = true }
-                    .disabled(!asset.canPerform(.delete) || deleting)
-            }
-            .navigationTitle(asset.mediaType == .video ? "Video" : "Photo")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
-            .confirmationDialog("Delete this item from iPhone Photos?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("Delete from Photos", role: .destructive) {
-                    deleting = true
-                    Task {
-                        do {
-                            try await PHPhotoLibrary.shared().performChanges {
-                                PHAssetChangeRequest.deleteAssets([asset] as NSArray)
-                            }
-                            dismiss()
-                        } catch { message = error.localizedDescription }
-                        deleting = false
+            VStack(spacing: 12) {
+                if let asset {
+                    GeometryReader { geometry in
+                        Group {
+                            if asset.mediaType == .video { ReviewVideo(asset: asset) }
+                            else { AssetImage(asset: asset, thumbnail: false) }
+                        }
+                        .id(asset.localIdentifier)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .offset(x: drag * 0.35)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(swipe(videoHeight: asset.mediaType == .video ? geometry.size.height : nil))
                     }
+                    VStack {
+                        Text("Swipe left to delete · Swipe right to keep")
+                        Text("\(asset.pixelWidth) × \(asset.pixelHeight)").font(.caption)
+                        if let date = asset.creationDate { Text(date.formatted()).font(.caption) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .contentShape(Rectangle()).gesture(swipe())
+                    HStack {
+                        Button("← Delete", role: .destructive) { decide(keep: false) }
+                            .disabled(!asset.canPerform(.delete))
+                        Spacer()
+                        Button("Keep →") { decide(keep: true) }
+                    }.buttonStyle(.bordered).padding(.horizontal)
+                } else {
+                    Spacer()
+                    Text("Review complete").font(.headline)
+                    Spacer()
                 }
-            } message: { Text("With iCloud Photos, deletion syncs to your other devices.") }
+                if !message.isEmpty { Text(message).font(.footnote).padding(.horizontal) }
+                if deleting { ProgressView("Waiting for Photos…") }
+            }
+            .disabled(deleting)
+            .padding(.bottom)
+            .navigationTitle(asset.map { $0.mediaType == .video ? "Video" : "Photo" } ?? "Review")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Undo Keep", action: undo).disabled(library.kept.isEmpty || deleting)
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(deleting) }
+            }
+            .interactiveDismissDisabled(deleting)
+            .onChange(of: library.permission) { _, status in
+                if status != .authorized && status != .limited { dismiss() }
+            }
+        }
+    }
+}
+
+private struct ReviewVideo: View {
+    let asset: PHAsset
+    @State private var player: AVPlayer?
+    @State private var request = PHInvalidImageRequestID
+    @State private var generation = UUID()
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let player { VideoPlayer(player: player) }
+            else if failed { Text("Photos could not load this video. Check your iCloud connection.") }
+            else { ProgressView("Loading video…") }
         }
         .onAppear {
-            guard asset.mediaType == .video else { return }
             let token = UUID()
             generation = token
             let options = PHVideoRequestOptions()
@@ -206,7 +364,7 @@ private struct AssetReview: View {
                 DispatchQueue.main.async {
                     guard generation == token else { return }
                     if let item { player = AVPlayer(playerItem: item) }
-                    else { message = "Photos could not load this video. Check your iCloud connection." }
+                    else { failed = true }
                 }
             }
         }

@@ -26,6 +26,10 @@ Open the full **On this Mac** link printed in Terminal, including its key. Keep 
 
 The **Start SwipeClean on Wi-Fi.command** launcher runs the same command. Keep Terminal open while reviewing. Each launch prints fresh links. Anyone with a valid link and network access can use the enabled review actions. Wi-Fi traffic uses HTTP.
 
+For access over cellular or another network, follow the [private HTTPS setup](docs/USER_GUIDE.md#reach-your-mac-over-cellular-or-another-network).
+
+Windows and Linux users can open the web interface in a browser to review a connected Mac. Hosting SwipeClean to review a computer’s own storage currently requires macOS.
+
 ## Run on iPhone
 
 Open `iPhone/SwipeClean.xcodeproj` in Xcode on a Mac. Select the **SwipeClean** target and an iPhone simulator, then choose **Product → Run**. For a physical iPhone, select your signing team and a unique bundle identifier under **Signing & Capabilities**, choose the connected phone, enable Developer Mode if prompted and run. The deployment target is iOS 17. The iPhone app is distributed as source. To update an installed copy, select the same signing team, bundle identifier and physical iPhone, then choose **Product → Run** again. Open **Photos → Connect iPhone Photos** for photos and videos, or **Files → Choose a folder** for documents.
